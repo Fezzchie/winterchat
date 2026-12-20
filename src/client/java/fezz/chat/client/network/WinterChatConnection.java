@@ -161,7 +161,7 @@ public final class WinterChatConnection {
 				});
 	}
 
-	private void authenticate(long generation, String serverId) {
+	private void authenticateMojang(long generation, String serverId) {
 		User user = Minecraft.getInstance().getUser();
 		if (user == null || user.getAccessToken() == null || user.getProfileId() == null) {
 			handleDisconnect(generation, "Minecraft account session is unavailable");
@@ -187,15 +187,28 @@ public final class WinterChatConnection {
 						return;
 					}
 
-					JsonObject proof = new JsonObject();
-					proof.addProperty("type", "auth.proof");
-					proof.addProperty("username", user.getName());
-					proof.addProperty("serverId", serverId);
-					WebSocket current = socket;
-					if (current != null && generation == connectionGeneration) {
-						current.sendText(proof.toString(), true);
-					}
+					sendProof(generation, user.getName(), serverId);
 				});
+	}
+
+	private void authenticateOffline(long generation, String serverId) {
+		User user = Minecraft.getInstance().getUser();
+		if (user == null || user.getName() == null || user.getName().isBlank()) {
+			handleDisconnect(generation, "Minecraft profile name is unavailable");
+			return;
+		}
+		sendProof(generation, user.getName(), serverId);
+	}
+
+	private void sendProof(long generation, String username, String serverId) {
+		JsonObject proof = new JsonObject();
+		proof.addProperty("type", "auth.proof");
+		proof.addProperty("username", username);
+		proof.addProperty("serverId", serverId);
+		WebSocket current = socket;
+		if (current != null && generation == connectionGeneration) {
+			current.sendText(proof.toString(), true);
+		}
 	}
 
 	private void onMessage(JsonObject message, long generation) {
@@ -203,19 +216,47 @@ public final class WinterChatConnection {
 		switch (type) {
 			case "auth.challenge" -> {
 				state = "Authenticating";
-				authenticate(generation, string(message, "serverId"));
+				String authMode = string(message, "authMode");
+				if (authMode.equals("mojang")) {
+					authenticateMojang(generation, string(message, "serverId"));
+				} else if (authMode.equals("offline")) {
+					authenticateOffline(generation, string(message, "serverId"));
+				} else {
+					handleDisconnect(generation, "Backend selected an unsupported authentication mode");
+				}
 			}
 			case "auth.ok" -> {
-				UUID expected = Minecraft.getInstance().getUser().getProfileId();
-				if (!expected.toString().equalsIgnoreCase(string(message, "uuid"))) {
-					handleDisconnect(generation, "Verified account did not match the active Minecraft profile");
+				String authMode = string(message, "authMode");
+				User user = Minecraft.getInstance().getUser();
+				if (user == null) {
+					handleDisconnect(generation, "Minecraft profile is unavailable");
+					return;
+				}
+				if (authMode.equals("mojang")) {
+					UUID expected = user.getProfileId();
+					if (expected == null || !expected.toString().equalsIgnoreCase(string(message, "uuid"))) {
+						handleDisconnect(generation, "Verified account did not match the active Minecraft profile");
+						return;
+					}
+				} else if (authMode.equals("offline")) {
+					String expectedUsername = user.getName();
+					if (expectedUsername == null
+							|| !expectedUsername.equalsIgnoreCase(string(message, "username"))) {
+						handleDisconnect(generation, "Backend returned a different offline username");
+						return;
+					}
+				} else {
+					handleDisconnect(generation, "Backend returned an unsupported authentication mode");
 					return;
 				}
 				state = "Connected";
 				lastError = "";
 				reconnectAttempt = 0;
+				String verificationNotice = authMode.equals("offline")
+						? " (offline username is unverified)"
+						: "";
 				WinterChatClient.showFeedback("Connected as " + string(message, "username")
-						+ " in room " + string(message, "room") + ".");
+						+ verificationNotice + " in room " + string(message, "room") + ".");
 			}
 			case "chat" -> {
 				String id = string(message, "messageId");

@@ -9,9 +9,10 @@ Pesan yang diawali `!` hanya dikirim ke backend WinterChat. Pesan biasa tetap me
 - Fabric client mod untuk Minecraft Java 1.21.11, Java 21 atau lebih baru.
 - Fabric Loader 0.20.1 atau lebih baru dan Fabric API `0.141.7+1.21.11`.
 - Backend Node.js 20 atau lebih baru dengan WebSocket (`ws`).
-- Autentikasi memakai challenge sekali pakai. Client meminta session server Mojang untuk menandatangani challenge menggunakan sesi Minecraft yang aktif. Backend meminta verifikasi challenge ke Mojang dan memakai UUID serta username dari profil terverifikasi. Access token Minecraft tidak dikirim ke backend WinterChat dan tidak disimpan oleh mod.
+- Mode default `AUTH_MODE=mojang` memakai challenge sekali pakai. Client meminta session server Mojang untuk menandatangani challenge menggunakan sesi Minecraft yang aktif. Backend meminta verifikasi challenge ke Mojang dan memakai UUID serta username dari profil terverifikasi. Access token Minecraft tidak dikirim ke backend WinterChat dan tidak disimpan oleh mod.
+- Mode `AUTH_MODE=offline` menerima username dari launcher tanpa verifikasi Mojang, sehingga pemain offline/crack bisa masuk. Nama bisa dipalsukan dan siapa pun yang tahu URL WebSocket dapat bergabung. Backend menampilkan peringatan saat mode ini aktif. Gunakan hanya jika Anda menerima risiko tersebut.
 
-Chat global memakai room `global` secara default. `/wchat room <nama>` memindahkan chat ke room tersebut; jalankan `/wchat room global` untuk kembali. Daftar pemain menampilkan username terverifikasi yang sedang online di WinterChat. Pesan pribadi hanya terkirim ke penerima yang sedang online.
+Chat global memakai room `global` secara default. `/wchat room <nama>` memindahkan chat ke room tersebut; jalankan `/wchat room global` untuk kembali. Daftar pemain menampilkan username yang sedang online. Pada mode Mojang, backend memverifikasi username; pada mode offline, nama tidak diverifikasi. Pesan pribadi hanya terkirim ke penerima yang sedang online.
 
 Riwayat disimpan lokal di `config/winterchat-history.tsv`, maksimal 1000 pesan. Isinya mencakup pesan pribadi dan tidak dienkripsi; lindungi file tersebut jika perangkat dipakai bersama.
 
@@ -61,16 +62,19 @@ Backend memakai `PORT` dari Render. Pengaturan opsional lewat environment:
 | --- | --- | --- |
 | `HOST` | `0.0.0.0` | Alamat bind server |
 | `PORT` | `3000` | Port HTTP dan WebSocket |
+| `AUTH_MODE` | `mojang` | `mojang` memverifikasi akun dengan Mojang; `offline` menerima username tanpa autentikasi akun |
 | `AUTH_TIMEOUT_MS` | `15000` | Batas waktu autentikasi |
 | `CONNECTION_RATE_CAPACITY` | `30` | Burst koneksi per alamat IP |
 | `CONNECTION_RATE_REFILL_MS` | `1000` | Interval pemulihan token koneksi |
 | `AUTH_RATE_CAPACITY` | `5` | Burst autentikasi per alamat |
 | `AUTH_RATE_REFILL_MS` | `10000` | Interval pemulihan token autentikasi |
-| `MESSAGE_RATE_CAPACITY` | `8` | Burst pesan per UUID terverifikasi |
+| `MESSAGE_RATE_CAPACITY` | `8` | Burst pesan per identitas |
 | `MESSAGE_RATE_REFILL_MS` | `1500` | Interval pemulihan token pesan |
 | `ALLOWED_ORIGINS` | kosong | Origin browser yang diizinkan, dipisahkan koma. Client Minecraft tidak mengirim Origin. |
 
 Render Free dapat menghentikan service yang tidak aktif. Koneksi pertama setelah service tidur dapat tertunda; client akan mencoba menyambung ulang otomatis. Backend tidak menyimpan chat atau antrean untuk pemain offline.
+
+Untuk memakai mode offline pada VPS atau Render, atur environment variable `AUTH_MODE` ke `offline`, lalu restart/redeploy backend. Client membaca mode dari backend saat tersambung; tidak perlu mengubah file konfigurasi client. Mode ini tidak membatasi akses ke anggota clan dan tidak mengikat username ke identitas pemain.
 
 ## Konfigurasi client
 
@@ -105,7 +109,7 @@ Ketik `!Halo semuanya!` untuk mengirim pesan ke room aktif. Prefix `!` dipotong 
 
 ## Testing
 
-Tes otomatis backend dijalankan dengan `npm test`. Tes memeriksa validasi room, rate limiter, autentikasi mock untuk protokol WebSocket, broadcast global tanpa echo ganda, deduplikasi, dan PM.
+Tes otomatis backend dijalankan dengan `npm test`. Tes memeriksa validasi room, rate limiter, autentikasi Mojang mock dan mode offline untuk protokol WebSocket, broadcast global tanpa echo ganda, deduplikasi, dan PM.
 
 Tes dua akun Minecraft sungguhan belum dijalankan dari lingkungan build ini karena memerlukan akun yang sudah login, dua client, dua server, dan backend Render yang telah Anda deploy. Untuk mengujinya:
 
@@ -120,4 +124,4 @@ Tes dua akun Minecraft sungguhan belum dijalankan dari lingkungan build ini kare
 
 ## Batasan operasional
 
-Autentikasi membutuhkan sesi akun Minecraft Java yang valid dan akses ke session server Mojang. Daftar online hanya memuat pemain yang sedang tersambung. Pesan untuk pemain offline tidak disimpan. Versi Free Render dapat mengalami cold start. Jangan membagikan file riwayat lokal jika berisi PM.
+Mode Mojang membutuhkan sesi akun Minecraft Java yang valid dan akses ke session server Mojang. Mode offline tidak memverifikasi nama pemain dan dapat menerima siapa pun yang mengetahui URL backend. Daftar online hanya memuat pemain yang sedang tersambung. Pesan untuk pemain offline tidak disimpan. Versi Free Render dapat mengalami cold start. Jangan membagikan file riwayat lokal jika berisi PM.

@@ -15,6 +15,9 @@ const httpServer = createServer((request, response) => {
 const websocketServer = attachWebSocketServer(httpServer);
 httpServer.listen(config.port, config.host, () => {
   console.log(`WinterChat backend listening on ${config.host}:${config.port}`);
+  if (config.authMode === 'offline') {
+    console.warn('WinterChat is using open offline authentication; usernames are not verified.');
+  }
 });
 
 const shutdown = () => {

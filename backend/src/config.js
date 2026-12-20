@@ -13,10 +13,16 @@ const origins = (process.env.ALLOWED_ORIGINS ?? '')
   .map((origin) => origin.trim())
   .filter(Boolean);
 
+const authMode = (process.env.AUTH_MODE ?? 'mojang').trim().toLowerCase();
+if (!['mojang', 'offline'].includes(authMode)) {
+  throw new Error('AUTH_MODE must be either "mojang" or "offline"');
+}
+
 export const config = Object.freeze({
   host: process.env.HOST ?? '0.0.0.0',
   port: integer('PORT', 3000, 1, 65535),
   websocketPath: '/ws',
+  authMode,
   authTimeoutMs: integer('AUTH_TIMEOUT_MS', 15000, 1000, 60000),
   connectionRateCapacity: integer('CONNECTION_RATE_CAPACITY', 30, 1, 1000),
   connectionRateRefillMs: integer('CONNECTION_RATE_REFILL_MS', 1000, 100, 60000),

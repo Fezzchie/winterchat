@@ -27,6 +27,46 @@ test('token bucket refills over time', () => {
   assert.equal(limiter.consume('player'), true);
 });
 
+test('offline mode accepts a supplied name without calling Mojang', async (context) => {
+  const server = createServer();
+  const handler = attachWebSocketServer(server, {
+    verifySession: async () => {
+      throw new Error('Mojang verification must not run in offline mode.');
+    },
+    settings: {
+      websocketPath: '/ws',
+      authMode: 'offline',
+      authTimeoutMs: 5000,
+      connectionRateCapacity: 30,
+      connectionRateRefillMs: 1000,
+      authRateCapacity: 10,
+      authRateRefillMs: 1000,
+      messageRateCapacity: 10,
+      messageRateRefillMs: 1000,
+      allowedOrigins: new Set(),
+    },
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  context.after(async () => {
+    await handler.close();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  const url = `ws://127.0.0.1:${server.address().port}/ws`;
+  const player = await offlineClient(url, 'ClanMate');
+  const peer = await offlineClient(url, 'SecondMate');
+  context.after(() => {
+    player.close();
+    peer.close();
+  });
+
+  const messageId = 'c0a80123-4567-489a-8abc-0123456789ac';
+  const received = waitForFrame(peer, (frame) => frame.type === 'chat' && frame.messageId === messageId);
+  player.send(JSON.stringify({ type: 'chat', messageId, text: 'Offline clan chat works' }));
+  assert.equal((await received).username, 'ClanMate');
+});
+
 function waitForFrame(socket, predicate, timeoutMs = 2000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Timed out waiting for WebSocket frame')), timeoutMs);
@@ -55,6 +95,26 @@ async function authenticatedClient(url, username, uuid) {
   }));
   const welcome = await welcomePromise;
   assert.equal(welcome.uuid, uuid);
+  assert.equal(welcome.authMode, 'mojang');
+  return socket;
+}
+
+async function offlineClient(url, username) {
+  const socket = new WebSocket(url);
+  const challengePromise = waitForFrame(socket, (frame) => frame.type === 'auth.challenge');
+  await once(socket, 'open');
+  const challenge = await challengePromise;
+  assert.equal(challenge.authMode, 'offline');
+  const welcomePromise = waitForFrame(socket, (frame) => frame.type === 'auth.ok');
+  socket.send(JSON.stringify({
+    type: 'auth.proof',
+    username,
+    serverId: challenge.serverId,
+  }));
+  const welcome = await welcomePromise;
+  assert.equal(welcome.authMode, 'offline');
+  assert.equal(welcome.username, username);
+  assert.equal(welcome.uuid, undefined);
   return socket;
 }
 
@@ -71,6 +131,7 @@ test('global chat is verified, routed to other clients, and acknowledged once to
     }),
     settings: {
       websocketPath: '/ws',
+      authMode: 'mojang',
       authTimeoutMs: 5000,
       connectionRateCapacity: 30,
       connectionRateRefillMs: 1000,
@@ -126,6 +187,7 @@ test('room chat stays isolated while the online list spans rooms', async (contex
     }),
     settings: {
       websocketPath: '/ws',
+      authMode: 'mojang',
       authTimeoutMs: 5000,
       connectionRateCapacity: 30,
       connectionRateRefillMs: 1000,
@@ -195,6 +257,7 @@ test('private messages do not reach other room members', async (context) => {
     }),
     settings: {
       websocketPath: '/ws',
+      authMode: 'mojang',
       authTimeoutMs: 5000,
       connectionRateCapacity: 30,
       connectionRateRefillMs: 1000,

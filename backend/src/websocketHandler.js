@@ -85,13 +85,13 @@ export function attachWebSocketServer(httpServer, {
   });
   const seenMessages = new Map();
 
-  const dedupeMessage = (uuid, messageId) => {
+  const dedupeMessage = (identityId, messageId) => {
     const now = Date.now();
     for (const [key, expiresAt] of seenMessages) {
       if (expiresAt > now) break;
       seenMessages.delete(key);
     }
-    const key = `${uuid}:${messageId}`;
+    const key = `${identityId}:${messageId}`;
     if (seenMessages.has(key)) return false;
     seenMessages.set(key, now + DEDUPE_TTL_MS);
     if (seenMessages.size > MAX_DEDUPE_ENTRIES) {
@@ -104,8 +104,8 @@ export function attachWebSocketServer(httpServer, {
   const cleanup = (socket) => {
     const room = rooms.leave(socket);
     const identity = socket.identity;
-    if (identity && sessions.get(identity.uuid) === socket) {
-      sessions.delete(identity.uuid);
+    if (identity && sessions.get(identity.id) === socket) {
+      sessions.delete(identity.id);
       if (room) broadcastOnlinePlayers(sessions);
     }
   };
@@ -130,36 +130,53 @@ export function attachWebSocketServer(httpServer, {
     }
 
     socket.authInProgress = true;
-    const identity = await verifySession(frame.username, frame.serverId);
+    let identity;
+    if (settings.authMode === 'offline') {
+      identity = {
+        id: createHash('sha256').update(frame.username.toLowerCase()).digest('hex'),
+        username: frame.username,
+        authMode: 'offline',
+      };
+    } else {
+      const profile = await verifySession(frame.username, frame.serverId);
+      if (profile
+        && /^[0-9a-f]{32}$/i.test(profile.uuid)
+        && isValidUsername(profile.username)
+        && profile.username.toLowerCase() === frame.username.toLowerCase()) {
+        identity = {
+          id: profile.uuid.toLowerCase(),
+          uuid: profile.uuid.toLowerCase(),
+          username: profile.username,
+          authMode: 'mojang',
+        };
+      }
+    }
     if (socket.readyState !== WebSocket.OPEN) return;
-    if (!identity || !/^[0-9a-f]{32}$/i.test(identity.uuid)
-      || !isValidUsername(identity.username)
-      || identity.username.toLowerCase() !== frame.username.toLowerCase()) {
+    if (!identity) {
       sendError(socket, 'Minecraft session could not be verified.');
       socket.close(1008, 'Authentication failed');
       return;
     }
 
-    const existing = sessions.get(identity.uuid);
+    const existing = sessions.get(identity.id);
     if (existing && existing !== socket) {
       const oldRoom = rooms.leave(existing);
       existing.close(4001, 'Account connected elsewhere');
       if (oldRoom) broadcastOnlinePlayers(sessions);
     }
-    socket.identity = Object.freeze({
-      uuid: identity.uuid.toLowerCase(),
-      username: identity.username,
-    });
+    socket.identity = Object.freeze(identity);
     socket.authInProgress = false;
     clearTimeout(socket.authTimer);
-    sessions.set(socket.identity.uuid, socket);
+    sessions.set(socket.identity.id, socket);
     rooms.join(socket, GLOBAL_ROOM);
-    send(socket, {
+    const welcome = {
       type: 'auth.ok',
-      uuid: socket.identity.uuid,
+      authMode: socket.identity.authMode,
       username: socket.identity.username,
       room: GLOBAL_ROOM,
-    });
+    };
+    if (socket.identity.uuid) welcome.uuid = socket.identity.uuid;
+    send(socket, welcome);
     broadcastOnlinePlayers(sessions);
   };
 
@@ -168,11 +185,11 @@ export function attachWebSocketServer(httpServer, {
       sendError(socket, 'Message must have a valid ID and contain 1 to 256 characters.');
       return;
     }
-    if (!messageLimiter.consume(socket.identity.uuid)) {
+    if (!messageLimiter.consume(socket.identity.id)) {
       sendError(socket, 'You are sending messages too quickly.');
       return;
     }
-    if (!dedupeMessage(socket.identity.uuid, frame.messageId)) {
+    if (!dedupeMessage(socket.identity.id, frame.messageId)) {
       sendError(socket, 'Duplicate message ignored.');
       return;
     }
@@ -195,11 +212,11 @@ export function attachWebSocketServer(httpServer, {
       sendError(socket, 'Private message fields are invalid.');
       return;
     }
-    if (!messageLimiter.consume(socket.identity.uuid)) {
+    if (!messageLimiter.consume(socket.identity.id)) {
       sendError(socket, 'You are sending messages too quickly.');
       return;
     }
-    if (!dedupeMessage(socket.identity.uuid, frame.messageId)) {
+    if (!dedupeMessage(socket.identity.id, frame.messageId)) {
       sendError(socket, 'Duplicate message ignored.');
       return;
     }
@@ -295,7 +312,11 @@ export function attachWebSocketServer(httpServer, {
     socket.address = clientAddress(request);
     socket.serverId = createHash('sha1').update(randomBytes(32)).digest('hex');
     socket.challengeExpiresAt = Date.now() + settings.authTimeoutMs;
-    send(socket, { type: 'auth.challenge', serverId: socket.serverId });
+    send(socket, {
+      type: 'auth.challenge',
+      serverId: socket.serverId,
+      authMode: settings.authMode,
+    });
     socket.authTimer = setTimeout(() => {
       if (!socket.identity) socket.close(1008, 'Authentication timed out');
     }, settings.authTimeoutMs);
